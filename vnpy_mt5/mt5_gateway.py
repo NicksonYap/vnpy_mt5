@@ -1,10 +1,12 @@
 import threading
 from datetime import datetime
+import time
 from typing import Callable
 from zoneinfo import ZoneInfo
 
 import zmq
 import zmq.auth
+from zmq.utils.monitor import recv_monitor_message
 
 from vnpy.event import EventEngine
 from vnpy.trader.constant import (
@@ -570,7 +572,46 @@ class Mt5Client:
 
         # Connect ZeroMQ sockets
         self.socket_req.connect(req_address)
+
+        # Set the socket to not wait forever on send and recv
+        self.socket_req.setsockopt(zmq.RCVTIMEO, 5000)  # Receive timeout in milliseconds (5000ms = 5 seconds)
+        self.socket_req.setsockopt(zmq.SNDTIMEO, 5000)  # Send timeout in milliseconds
+
+        # Attach a monitor to the socket
+        monitor_req = self.socket_req.get_monitor_socket()
+        
+        while True:
+            try:
+                event = recv_monitor_message(monitor_req)
+                print("Event received:", event)
+                if event['event'] == zmq.EVENT_CONNECTED:
+                    print("socket_req Successfully connected!")
+                    break
+            except Exception as e:
+                print("Error:", e)
+                break
+        
+
+
         self.socket_sub.connect(sub_address)
+
+        self.socket_sub.setsockopt(zmq.RCVTIMEO, 5000)  # Receive timeout in milliseconds (5000ms = 5 seconds)
+        self.socket_sub.setsockopt(zmq.SNDTIMEO, 5000)  # Send timeout in milliseconds
+        
+        # Attach a monitor to the socket
+        monitor_sub = self.socket_sub.get_monitor_socket()
+
+        while True:
+            try:
+                event = recv_monitor_message(monitor_sub)
+                print("Event received:", event)
+                if event['event'] == zmq.EVENT_CONNECTED:
+                    print("socket_sub Successfully connected!")
+                    break
+            except Exception as e:
+                print("Error:", e)
+                break
+
 
         # Start the thread to process incoming data
         self.active: bool = True
@@ -593,6 +634,7 @@ class Mt5Client:
         """Function run in the thread"""
         while self.active:
             if not self.socket_sub.poll(1000):
+                # time.sleep(0.1)  # Sleep to prevent spinning.
                 continue
 
             data: dict = self.socket_sub.recv_json(flags=zmq.NOBLOCK)
